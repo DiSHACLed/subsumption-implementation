@@ -4,6 +4,7 @@ export * from './lib/shapeToQuery';
 export * from './lib/shex';
 export * from './lib/shacl';
 export * from './lib/containment';
+export * from './lib/shape-subsumption';
 export * from './lib/Shape';
 export * from './lib/Triple';
 export * from './lib/Binding';

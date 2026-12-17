@@ -16,22 +16,27 @@ import { streamifyArray } from 'streamify-array';
 import { shexShapeFromQuads } from '../lib/shex';
 import { shaclShapeFromQuads } from '../lib/shacl';
 
+import { describingAnyNode } from './any-node';
 const DF = new DataFactory<BaseQuad>();
 const n3Parser = new N3.Parser();
 const sparqlParser = new SPARQLParser();
 
+// These tests are about matching, not about targets (see target.test.ts): the shapes they build with
+// `new Shape` or parse from SHACL describe any node of the data they are associated with, as a ShEx shape
+// does through a shape map (externalFocus), whereas a SHACL shape without targets applies to no node.
 async function parseShaclShape(quads: RDF.Quad[], name: string): Promise<IShape> {
     const parsed = await shaclShapeFromQuads(quads, name);
     if (parsed instanceof Error) {
         throw parsed;
     }
-    return parsed;
+    return describingAnyNode(parsed);
 }
 
 describe('solveShapeQueryContainment', () => {
 
     describe('virtual use case', () => {
         const shape: Shape = new Shape({
+            externalFocus: true,
             name: 'foo', positivePredicates: [
                 {
                     name: "https://www.example.ca/p0",
@@ -59,6 +64,7 @@ describe('solveShapeQueryContainment', () => {
 
 
         const shapeP1: Shape = new Shape({
+            externalFocus: true,
             name: 'foo1', positivePredicates: [
                 {
                     name: "https://www.example.ca/p1",
@@ -71,6 +77,7 @@ describe('solveShapeQueryContainment', () => {
         });
 
         const shapeP2: Shape = new Shape({
+            externalFocus: true,
             name: 'foo2', positivePredicates: [
                 "https://www.example.ca/p1",
                 "https://www.example.ca/p2"
@@ -78,6 +85,7 @@ describe('solveShapeQueryContainment', () => {
         });
 
         const shapeP3: Shape = new Shape({
+            externalFocus: true,
             name: 'foo3', positivePredicates: [
                 {
                     name: "https://www.example.ca/p1",
@@ -91,6 +99,7 @@ describe('solveShapeQueryContainment', () => {
         });
 
         const shapeP4: Shape = new Shape({
+            externalFocus: true,
             name: 'foo4', positivePredicates: [
                 {
                     name: "https://www.example.ca/p1",
@@ -105,18 +114,21 @@ describe('solveShapeQueryContainment', () => {
         });
 
         const shapeP5: Shape = new Shape({
+            externalFocus: true,
             name: 'foo5', positivePredicates: [
                 "https://www.example.ca/p1"
             ], closed: true
         });
 
         const shapeP6: Shape = new Shape({
+            externalFocus: true,
             name: 'foo6', positivePredicates: [
                 "https://www.example.ca/p1000000"
             ], closed: true
         });
 
         const shapeP7: Shape = new Shape({
+            externalFocus: true,
             name: 'foo7', positivePredicates: [
                 {
                     name: RDF_VOCAB.type,
@@ -130,6 +142,7 @@ describe('solveShapeQueryContainment', () => {
         });
 
         const shapeP8: Shape = new Shape({
+            externalFocus: true,
             name: 'foo8', positivePredicates: [
                 {
                     name: RDF_VOCAB.type,
@@ -284,6 +297,7 @@ describe('solveShapeQueryContainment', () => {
                 ])
             };
             const openShape: IShape = new Shape({
+                externalFocus: true,
                 name: 'fooOpen',
                 positivePredicates: [
                     'https://www.example.ca/p0'
@@ -312,6 +326,7 @@ describe('solveShapeQueryContainment', () => {
                 ])
             };
             const closedShape: IShape = new Shape({
+                externalFocus: true,
                 name: 'fooClosed',
                 positivePredicates: [
                     'https://www.example.ca/p0'
@@ -346,7 +361,7 @@ describe('solveShapeQueryContainment', () => {
                     sh:pattern "^foo"
                 ] .
             `;
-            const parsedShape = await shaclShapeFromQuads(n3Parser.parse(shacl), shapeIri);
+            const parsedShape = await parseShaclShape(n3Parser.parse(shacl), shapeIri);
             expect(parsedShape).not.toBeInstanceOf(Error);
 
             const queryString = `
@@ -387,7 +402,7 @@ describe('solveShapeQueryContainment', () => {
                     sh:pattern "^foo"
                 ] .
             `;
-            const parsedShape = await shaclShapeFromQuads(n3Parser.parse(shacl), shapeIri);
+            const parsedShape = await parseShaclShape(n3Parser.parse(shacl), shapeIri);
             expect(parsedShape).not.toBeInstanceOf(Error);
 
             const queryString = `
@@ -428,7 +443,7 @@ describe('solveShapeQueryContainment', () => {
                     sh:pattern "^foo"
                 ] .
             `;
-            const parsedShape = await shaclShapeFromQuads(n3Parser.parse(shacl), shapeIri);
+            const parsedShape = await parseShaclShape(n3Parser.parse(shacl), shapeIri);
             expect(parsedShape).not.toBeInstanceOf(Error);
 
             const queryString = `
@@ -475,7 +490,7 @@ describe('solveShapeQueryContainment', () => {
                     sh:pattern "${shapePattern}"
                 ] .
             `;
-            const shape = await shaclShapeFromQuads(n3Parser.parse(shacl), 'https://www.example.ca/patternShape') as IShape;
+            const shape = await parseShaclShape(n3Parser.parse(shacl), 'https://www.example.ca/patternShape') as IShape;
             const query = generateQuery(toAlgebra(sparqlParser.parse(`
             PREFIX ex: <https://www.example.ca/>
             SELECT * WHERE {
@@ -526,7 +541,7 @@ describe('solveShapeQueryContainment', () => {
                     sh:maxInclusive 35
                 ] .
             `;
-            const parsedShape = await shaclShapeFromQuads(n3Parser.parse(shacl), shapeIri);
+            const parsedShape = await parseShaclShape(n3Parser.parse(shacl), shapeIri);
             expect(parsedShape).not.toBeInstanceOf(Error);
 
             const queryString = `
@@ -568,7 +583,7 @@ describe('solveShapeQueryContainment', () => {
                     sh:maxInclusive 35
                 ] .
             `;
-            const parsedShape = await shaclShapeFromQuads(n3Parser.parse(shacl), shapeIri);
+            const parsedShape = await parseShaclShape(n3Parser.parse(shacl), shapeIri);
             expect(parsedShape).not.toBeInstanceOf(Error);
 
             const queryString = `
@@ -610,7 +625,7 @@ describe('solveShapeQueryContainment', () => {
                     sh:maxInclusive 35
                 ] .
             `;
-            const parsedShape = await shaclShapeFromQuads(n3Parser.parse(shacl), shapeIri);
+            const parsedShape = await parseShaclShape(n3Parser.parse(shacl), shapeIri);
             expect(parsedShape).not.toBeInstanceOf(Error);
 
             const queryString = `
@@ -653,7 +668,7 @@ describe('solveShapeQueryContainment', () => {
                     sh:maxInclusive 35
                 ] .
             `;
-            const parsedShape = await shaclShapeFromQuads(n3Parser.parse(shacl), shapeIri);
+            const parsedShape = await parseShaclShape(n3Parser.parse(shacl), shapeIri);
             expect(parsedShape).not.toBeInstanceOf(Error);
 
             const queryString = `
@@ -696,7 +711,7 @@ describe('solveShapeQueryContainment', () => {
                     sh:maxExclusive 35
                 ] .
             `;
-            const parsedShape = await shaclShapeFromQuads(n3Parser.parse(shacl), shapeIri);
+            const parsedShape = await parseShaclShape(n3Parser.parse(shacl), shapeIri);
             expect(parsedShape).not.toBeInstanceOf(Error);
 
             const queryString = `
@@ -736,7 +751,7 @@ describe('solveShapeQueryContainment', () => {
                     sh:datatype xsd:string
                 ] .
             `;
-            const parsedShape = await shaclShapeFromQuads(n3Parser.parse(shacl), shapeIri);
+            const parsedShape = await parseShaclShape(n3Parser.parse(shacl), shapeIri);
             expect(parsedShape).not.toBeInstanceOf(Error);
 
             const queryString = `
@@ -764,6 +779,7 @@ describe('solveShapeQueryContainment', () => {
 
         it('should keep containment for CLASS-constrained named-node values', () => {
             const constrainedShape: IShape = new Shape({
+                externalFocus: true,
                 name: 'fooClassConstraint',
                 positivePredicates: [
                     {
@@ -801,6 +817,7 @@ describe('solveShapeQueryContainment', () => {
 
         it('should keep containment for numeric FILTER compatible with datatype constraint', () => {
             const constrainedShape: IShape = new Shape({
+                externalFocus: true,
                 name: 'fooAgeRange',
                 positivePredicates: [
                     {
@@ -838,6 +855,7 @@ describe('solveShapeQueryContainment', () => {
 
         it('should keep containment when FILTER value branch fails but datatype constraint is compatible', () => {
             const constrainedShape: IShape = new Shape({
+                externalFocus: true,
                 name: 'fooAgeRange',
                 positivePredicates: [
                     {
@@ -876,6 +894,7 @@ describe('solveShapeQueryContainment', () => {
 
         it('should keep containment when FILTER upper-bound branch fails but datatype constraint is compatible', () => {
             const constrainedShape: IShape = new Shape({
+                externalFocus: true,
                 name: 'fooAgeRange',
                 positivePredicates: [
                     {
@@ -914,6 +933,7 @@ describe('solveShapeQueryContainment', () => {
 
         it('should reject when numeric FILTER contradicts non-numeric shape datatype constraint', () => {
             const constrainedShape: IShape = new Shape({
+                externalFocus: true,
                 name: 'fooAgeString',
                 positivePredicates: [
                     {
@@ -1075,6 +1095,7 @@ describe('solveShapeQueryContainment', () => {
 
         it('should support shape-to-shape containment through shapeToQuery wrapper', () => {
             const sourceShape: IShape = new Shape({
+                externalFocus: true,
                 name: 'https://www.example.ca/source',
                 positivePredicates: [
                     {
@@ -1098,6 +1119,7 @@ describe('solveShapeQueryContainment', () => {
             });
 
             const targetShape: IShape = new Shape({
+                externalFocus: true,
                 name: 'https://www.example.ca/target',
                 positivePredicates: [
                     {
@@ -1131,6 +1153,7 @@ describe('solveShapeQueryContainment', () => {
 
         it('should support shape-to-shape containment with source linked shapes', () => {
             const childSource: IShape = new Shape({
+                externalFocus: true,
                 name: 'https://www.example.ca/sourceChild',
                 positivePredicates: [
                     {
@@ -1146,6 +1169,7 @@ describe('solveShapeQueryContainment', () => {
             });
 
             const sourceShape: IShape = new Shape({
+                externalFocus: true,
                 name: 'https://www.example.ca/sourceRoot',
                 positivePredicates: [
                     {
@@ -1160,6 +1184,7 @@ describe('solveShapeQueryContainment', () => {
             });
 
             const childTarget: IShape = new Shape({
+                externalFocus: true,
                 name: childSource.name,
                 positivePredicates: [
                     {
@@ -1175,6 +1200,7 @@ describe('solveShapeQueryContainment', () => {
             });
 
             const targetShape: IShape = new Shape({
+                externalFocus: true,
                 name: 'https://www.example.ca/targetRoot',
                 positivePredicates: [
                     {

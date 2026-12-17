@@ -1,7 +1,7 @@
 import { Bindings, ContainmentType, filtersCompatible, IBindings, type IBindingContext } from './Binding'
 import { generateStarPatternUnion, type IQuery, type UnsupportedConstruct } from './query';
 import { shapeToQuery } from './shapeToQuery';
-import type { IShape } from './Shape';
+import { appliesOnItsOwn, type IShape } from './Shape';
 import type { IStarPatternWithDependencies } from './Triple';
 import { describesStarPattern, incomingRequiredPredicates } from './target';
 import { evaluateFiltersForShape, FilterTruth } from './filter-compatibility';
@@ -25,12 +25,17 @@ export function solveShapeQueryContainment({ query, shapes, dependentShapes, dec
       dependentShapes: (dependentShapes ?? []).concat(shapes.filter(shape => !decidingShapes.has(shape.name))),
     });
   }
+  // A SHACL shape without targets applies to no node on its own: it only constrains the nodes that
+  // another shape leads to through sh:node. It is therefore no candidate, binds no triple pattern, and is never
+  // visitable, but it still resolves the sh:node references of the candidates.
+  const candidates = shapes.filter(appliesOnItsOwn);
+  const untargeted = shapes.filter(shape => !appliesOnItsOwn(shape));
   if (query.starPatterns.size === 0) {
     // A query whose only triple patterns are unrestricted (?s ?p ?o) asks for every triple of the
     // resource, so every resource is relevant and every shape is worth visiting. That is a real
     // answer, not a failure: the query is maximally unselective, which is a property of the query.
     if (query.matchesAnyTriple === true) {
-      return buildMatchesAnyTripleResult(shapes, query.unsupported);
+      return buildMatchesAnyTripleResult(candidates, untargeted, query.unsupported);
     }
     // A query with no triple pattern at all (an empty WHERE, VALUES/FILTER only, or a body made
     // solely of discarded constructs) never asks the resource for data, so relevance is undefined.
@@ -43,7 +48,7 @@ export function solveShapeQueryContainment({ query, shapes, dependentShapes, dec
   const starPatternsContainment = new Map<StarPatternName, IContainmentResult>();
   const classificationStats = new Map<StarPatternName, IContainmentStats>();
 
-  const groupedShapes = groupShapeBydependencies(shapes, dependentShapes);
+  const groupedShapes = groupShapeBydependencies(candidates, (dependentShapes ?? []).concat(untargeted));
   const context = bindingContext(query);
 
   // Initialize per-star-pattern classification state.
@@ -52,7 +57,8 @@ export function solveShapeQueryContainment({ query, shapes, dependentShapes, dec
     classificationStats.set(starPatternsName, {
       hasOpenShape: false,
       hasClosedShape: false,
-      hasUndescribedShape: false,
+      // a resource shape without targets describes no star pattern
+      hasUndescribedShape: untargeted.length > 0,
       rootTargetsOpen: new Set<string>(),
       rootTargetsClosed: new Set<string>(),
       containedTargets: new Set<string>(),
@@ -181,16 +187,26 @@ function bindingContext(query: IQuery): IBindingContext {
 }
 
 /**
- * Report for a query that asks for every triple of a resource: contained by any shape, and every
- * shape is visitable. Marking the shapes visitable matters — a CONTAINED result whose visit
- * indications were all false would tell a client to fetch nothing for a query that wants everything.
- * Without any resource shape, nothing describes the resource, and the input is rejected as any other.
+ * Report for a query that asks for every triple of a resource: contained by any shape with targets,
+ * and every such shape is visitable. Marking the shapes visitable matters — a CONTAINED result whose
+ * visit indications were all false would tell a client to fetch nothing for a query that wants
+ * everything. When only shapes without targets are left, nothing is known about the resource's nodes,
+ * and the input is weakly rejected. Without any resource shape, it is rejected as any other.
  */
-function buildMatchesAnyTripleResult(shapes: IShape[], unsupported?: UnsupportedConstruct[]): IResult {
+function buildMatchesAnyTripleResult(candidates: IShape[], untargeted: IShape[], unsupported?: UnsupportedConstruct[]): IResult {
+  let result = ContainmentResult.REJECTED;
+  if (candidates.length > 0) {
+    result = ContainmentResult.CONTAINED;
+  } else if (untargeted.length > 0) {
+    result = ContainmentResult.WEAKLY_REJECTED;
+  }
   return buildResult(
-    shapes.length > 0 ? ContainmentResult.CONTAINED : ContainmentResult.REJECTED,
+    result,
     new Map(),
-    new Map(shapes.map(shape => [shape.name, true])),
+    new Map([
+      ...candidates.map(shape => [shape.name, true] as const),
+      ...untargeted.map(shape => [shape.name, false] as const),
+    ]),
     unsupported,
   );
 }
@@ -203,15 +219,29 @@ export interface IShapeContainmentArg {
 }
 
 /**
- * Convenience wrapper to compare a source shape against candidate target shapes.
+ * The query-shape subsumption algorithm with an input shape: the source shape is translated into a
+ * query, see {@link shapeToQuery}, which is compared with the candidate target shapes. It only takes
+ * into account what the target shapes declare; to compare what shapes require of their nodes, use the
+ * shape-shape subsumption algorithm, {@link solveShapeSubsumption}.
  *
- * Internally this translates the source shape into a best-effort query and then
- * delegates to the standard query-to-shape containment solver.
+ * A SHACL source shape without targets applies to no node, so it yields no star pattern.
+ * @throws {EmptyQueryError} when the source shape yields no star pattern, so that relevance is undefined
  */
-export function solveShapeShapeContainment({ sourceShape, sourceLinkedShapes, targetShapes, decidingShapes }: IShapeContainmentArg): IResult {
+export function solveInputShapeContainment({ sourceShape, sourceLinkedShapes, targetShapes, decidingShapes }: IShapeContainmentArg): IResult {
+  if (!appliesOnItsOwn(sourceShape)) {
+    throw new EmptyQueryError(
+      `the input shape <${sourceShape.name}> has no targets, so it applies to no node and no relevance degree can be assigned`,
+    );
+  }
   const query = shapeToQuery(sourceShape, { linkedShapes: sourceLinkedShapes });
   return solveShapeQueryContainment({ query, shapes: targetShapes, decidingShapes });
 }
+
+/**
+ * @deprecated Renamed to {@link solveInputShapeContainment}: it is the query-shape subsumption algorithm
+ * with an input shape, not the shape-shape subsumption algorithm, {@link solveShapeSubsumption}.
+ */
+export const solveShapeShapeContainment = solveInputShapeContainment;
 
 /**
  * What one shape says about one star pattern.

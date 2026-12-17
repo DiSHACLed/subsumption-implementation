@@ -113,6 +113,8 @@ function concatShapeInfo(
       negativePredicates,
       closed: isClosed,
       oneOf: oneOfs,
+      // ShEx has no targets: a shape map, outside the schema, selects the nodes a shape describes
+      externalFocus: true,
     });
 }
 

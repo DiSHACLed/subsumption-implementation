@@ -232,8 +232,9 @@ export class Bindings implements IBindings {
                     predicates = predicates.concat(predicatesOneOf);
                 }
             }
-            // constraints the shape implies through its targets or sh:ignoredProperties
-            if (!negatedByShape) {
+            // constraints the shape implies through its targets or sh:ignoredProperties, for a predicate it
+            // does not declare: a declared property constraint holds as well, so it decides the match
+            if (declaredPredicate === undefined) {
                 predicates = predicates.concat(impliedPredicates(shape, triple.predicate));
             }
 
@@ -361,7 +362,8 @@ export class Bindings implements IBindings {
     private bindNegatedPropertySet(shape: IShape, triple: ITriple): void {
         const candidates = [
             ...shape.getAll().filter(predicate => predicate.negative !== true),
-            ...impliedPredicateNames(shape).flatMap(predicate => impliedPredicates(shape, predicate)),
+            ...impliedPredicateNames(shape).filter(predicate => shape.get(predicate) === undefined)
+                .flatMap(predicate => impliedPredicates(shape, predicate)),
             ...shape.oneOf.flat(2),
         ].filter(predicate => !triple.negatedSet?.has(predicate.name));
         const matches = candidates.some(predicate => predicate.constraint === undefined ||

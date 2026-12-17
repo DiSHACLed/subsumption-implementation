@@ -8,8 +8,11 @@ import { generateQuery, type IQuery } from '../lib/query';
 import { shapeToQuery } from '../lib/shapeToQuery';
 import { shaclShapeFromQuads } from '../lib/shacl';
 import type { IShape } from '../lib/Shape';
+import { describingAnyNode } from './any-node';
 
-// Each test states what the discovery specification (§5 and §6) prescribes for one input.
+// Each test states what the discovery specification (§5 and §6) prescribes for one input. The shapes
+// describe any node of the data, as SHACL shapes do whose targets select the nodes of the query, such as
+// node targets on its subjects; see 'shapes without targets' for SHACL shapes without targets.
 
 const PREFIXES = 'PREFIX ex: <http://example.org/> PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>';
 const SHAPE_PREFIXES = `@prefix sh: <http://www.w3.org/ns/shacl#> . @prefix ex: <http://example.org/> .
@@ -22,7 +25,7 @@ async function shapesOf(ttl: string, ...names: string[]): Promise<IShape[]> {
         if (shape instanceof Error) {
             throw shape;
         }
-        return shape;
+        return describingAnyNode(shape);
     }));
 }
 

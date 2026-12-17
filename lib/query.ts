@@ -80,9 +80,13 @@ export interface IQuery {
  * targets combined with other targets, or several objects-of targets. They are ignored. `NOT` reports
  * a sh:not of an input shape that does not forbid a single property, or that constrains a node about
  * which the input asks nothing else.
+ *
+ * `CONSTRAINT` reports a SHACL constraint parameter outside the supported profile, such as `sh:in`,
+ * `sh:hasValue` or `sh:minLength`, or a value constraint declared on a node shape rather than on one
+ * of its property shapes. The shape is read without it.
  */
 export type UnsupportedConstruct = 'MINUS' | 'SERVICE' | 'EXISTS' | 'NOT EXISTS' | 'TARGETS' | 'NOT' |
-  'SUBQUERY' | 'BIND' | 'AGGREGATE' | 'PATH';
+  'SUBQUERY' | 'BIND' | 'AGGREGATE' | 'PATH' | 'CONSTRAINT';
 
 /**
  * Extract the star pattern with the requested subject from each UNION branch set.

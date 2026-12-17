@@ -281,6 +281,11 @@ function buildShape(
         return ignoredProperties;
     }
 
+    reportUnsupportedParameters(map, shapeIri, NODE_SHAPE_PARAMETERS, context);
+    for (const propId of propIds ?? []) {
+        reportUnsupportedParameters(map, propId, PROPERTY_SHAPE_PARAMETERS, context);
+    }
+
     return tryCreateShape({
         name: shapeIri,
         // A path that the shape both declares and forbids has no value in conforming data
@@ -457,6 +462,42 @@ function forbiddenPredicate(map: IMapTripleShacl, nodeId: string): string | unde
     return Array.from(predicates).every(predicate => NEGATION_PREDICATES.has(predicate)) ? data.path : undefined;
 }
 
+// The SHACL predicates that take no part in validation
+const NON_VALIDATING_PREDICATES = ['name', 'description', 'order', 'group', 'defaultValue', 'message', 'severity', 'deactivated'];
+// The SHACL predicates of the supported profile that a node shape, a property shape, and a node shape
+// listed by sh:or or sh:xone may carry. Any other SHACL predicate is a constraint parameter outside it.
+const NODE_SHAPE_PARAMETERS = new Set([
+    ...NON_VALIDATING_PREDICATES, 'property', 'closed', 'ignoredProperties', 'or', 'xone', 'not',
+    'targetNode', 'targetClass', 'targetSubjectsOf', 'targetObjectsOf',
+].map(name => SHACL.custom(name)));
+const PROPERTY_SHAPE_PARAMETERS = new Set([
+    ...NON_VALIDATING_PREDICATES, 'path', 'minCount', 'maxCount', 'minInclusive', 'maxInclusive', 'minExclusive',
+    'maxExclusive', 'pattern', 'flags', 'class', 'datatype', 'node',
+].map(name => SHACL.custom(name)));
+const OR_MEMBER_PARAMETERS = new Set([...NON_VALIDATING_PREDICATES, 'property'].map(name => SHACL.custom(name)));
+
+/**
+ * Report the SHACL constraint parameters of a node that are outside the supported profile, such as
+ * `sh:in`, `sh:hasValue`, `sh:minLength`, or a `sh:datatype` on a node shape. The shape is read
+ * without them, which only widens the data that it admits; the report lets a comparison that needs
+ * every constraint of the shape, such as that of a required shape, know that one is missing.
+ */
+function reportUnsupportedParameters(map: IMapTripleShacl, nodeId: string, supported: Set<string>, context: IReadContext): void {
+    const outside = Array.from(map.shaclPredicates.get(nodeId) ?? []).filter(predicate => !supported.has(predicate));
+    if (outside.length === 0) {
+        return;
+    }
+    context.unsupported.add('CONSTRAINT');
+    addDiagnostic(context.options, {
+        level: 'warning',
+        code: 'UNSUPPORTED_CONSTRAINT',
+        message: `<${context.shapeIri}> uses constraint parameters outside the supported profile, which are ignored: ` +
+            outside.map(predicate => `<${predicate}>`).join(', '),
+        shapeIri: context.shapeIri,
+        nodeId,
+    });
+}
+
 // SHACL bounds a cardinality only when it is declared: an absent sh:minCount is 0 and an absent
 // sh:maxCount is unbounded (-1 in ICardinality).
 const SHACL_DEFAULT_MIN_COUNT = 0;
@@ -512,7 +553,11 @@ function resolveOrMember(memberId: string, map: IMapTripleShacl, context: IReadC
     const predicates: IPredicate[] = [];
     // A member might itself be a single property shape (sh:path lives directly on the member)
     const propIds = map.shapeProperties.get(memberId) ?? (map.propertyData.get(memberId)?.path !== undefined ? [memberId] : []);
+    if (map.shapeProperties.has(memberId)) {
+        reportUnsupportedParameters(map, memberId, OR_MEMBER_PARAMETERS, context);
+    }
     for (const propId of propIds) {
+        reportUnsupportedParameters(map, propId, PROPERTY_SHAPE_PARAMETERS, context);
         const data = supportedPropertyData(map, propId, context);
         if (data !== undefined && !isNegatedData(data)) {
             predicates.push(buildPredicate(data.path, data));

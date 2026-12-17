@@ -121,6 +121,7 @@ describe('shapeToQuery', () => {
     });
 
     const targetShape: IShape = new Shape({
+      externalFocus: true,
       name: 'https://www.example.ca/TargetShape',
       positivePredicates: [
         {

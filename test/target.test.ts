@@ -6,7 +6,7 @@ import type { IShape } from '../lib/Shape';
 import { shaclShapeFromQuads } from '../lib/shacl';
 import { generateQuery, type IQuery } from '../lib/query';
 import { shapeToQuery } from '../lib/shapeToQuery';
-import { ContainmentResult, solveShapeQueryContainment, solveShapeShapeContainment } from '../lib/containment';
+import { ContainmentResult, EmptyQueryError, solveInputShapeContainment, solveShapeQueryContainment, solveShapeShapeContainment } from '../lib/containment';
 import { RDF } from '../lib/constant';
 
 const EX = 'http://example.org/';
@@ -173,9 +173,9 @@ describe('SHACL targets', () => {
                 sh:property [ sh:path ex:name ] .`, 'R');
             // places need not be persons, so the shape says nothing about them
             expect(classify('?x a ex:Place ; ex:latitude ?l .', [closedPerson])).toBe(ContainmentResult.WEAKLY_REJECTED);
-            // a closed shape without targets still describes every node
+            // a closed shape without targets applies to no node on its own, so it says nothing about them either
             const closedUntargeted = await parseShape(`ex:R a sh:NodeShape ; sh:closed true ; sh:property [ sh:path ex:name ] .`, 'R');
-            expect(classify('?x a ex:Place ; ex:latitude ?l .', [closedUntargeted])).toBe(ContainmentResult.REJECTED);
+            expect(classify('?x a ex:Place ; ex:latitude ?l .', [closedUntargeted])).toBe(ContainmentResult.WEAKLY_REJECTED);
         });
 
         it('should classify an input shape by its class target', async () => {
@@ -198,7 +198,7 @@ describe('SHACL targets', () => {
 
         it('should ignore the targets of a shape reached through sh:node', async () => {
             const ttl = `
-                ex:S1 a sh:NodeShape ; sh:property [ sh:path ex:address ; sh:node ex:S2 ] .
+                ex:S1 a sh:NodeShape ; sh:targetSubjectsOf ex:address ; sh:property [ sh:path ex:address ; sh:node ex:S2 ] .
                 ex:S2 a sh:NodeShape ; sh:targetClass ex:Address ; sh:property [ sh:path ex:city ] .`;
             const s1 = await parseShape(ttl, 'S1');
             const s2 = await parseShape(ttl, 'S2');
@@ -209,7 +209,59 @@ describe('SHACL targets', () => {
         });
     });
 
+    describe('shapes without targets', () => {
+        // In SHACL, a shape without targets applies to no node on its own: it only constrains the nodes that
+        // another shape leads to through sh:node.
+        const CLOSED_NAME = 'ex:R a sh:NodeShape ; sh:closed true ; sh:property [ sh:path ex:name ] .';
+
+        it('should not let a resource shape without targets bind, reject, or be visited', async () => {
+            const closed = await parseShape(CLOSED_NAME, 'R');
+            const report = solveShapeQueryContainment({ query: parseQuery('?x ex:name ?n ; ex:age ?a .'), shapes: [closed] });
+            // the shape describes no node, so nothing is known about the star pattern
+            expect(report.result).toBe(ContainmentResult.WEAKLY_REJECTED);
+            expect(report.visitShapeBoundedResource.get(`${EX}R`)).toBe(false);
+            expect(classify('?x ex:name ?n .', [closed])).toBe(ContainmentResult.WEAKLY_REJECTED);
+        });
+
+        it('should still resolve sh:node references to a resource shape without targets', async () => {
+            const ttl = `
+                ex:Place a sh:NodeShape ; sh:targetSubjectsOf ex:address ; sh:property [ sh:path ex:address ; sh:node ex:Address ] .
+                ex:Address a sh:NodeShape ; sh:closed true ; sh:property [ sh:path ex:city ] .`;
+            const [place, address] = [await parseShape(ttl, 'Place'), await parseShape(ttl, 'Address')];
+            const report = solveShapeQueryContainment({ query: parseQuery('?p ex:address ?a . ?a ex:city ?c .'), shapes: [place, address] });
+            expect(report.result).toBe(ContainmentResult.CONTAINED);
+            expect(report.visitShapeBoundedResource).toStrictEqual(new Map([[`${EX}Place`, true], [`${EX}Address`, false]]));
+            // the closed ex:Address governs the nested star pattern it resolves, and leaves no room for ex:zip
+            expect(classify('?p ex:address ?a . ?a ex:zip ?z .', [place, address])).toBe(ContainmentResult.REJECTED);
+        });
+
+        it('should only let resource shapes with targets contain an input that asks for every triple', async () => {
+            const closed = await parseShape(CLOSED_NAME, 'R');
+            const person = await parseShape('ex:P a sh:NodeShape ; sh:targetClass ex:Person ; sh:property [ sh:path ex:name ] .', 'P');
+            const report = solveShapeQueryContainment({ query: parseQuery('?s ?p ?o .'), shapes: [closed, person] });
+            expect(report.result).toBe(ContainmentResult.CONTAINED);
+            expect(report.visitShapeBoundedResource).toStrictEqual(new Map([[`${EX}P`, true], [`${EX}R`, false]]));
+            expect(classify('?s ?p ?o .', [closed])).toBe(ContainmentResult.WEAKLY_REJECTED);
+            expect(classify('?s ?p ?o .', [])).toBe(ContainmentResult.REJECTED);
+        });
+
+        it('should give no result for an input shape without targets', async () => {
+            const input = await parseShape('ex:In a sh:NodeShape ; sh:property [ sh:path ex:name ; sh:minCount 1 ] .', 'In');
+            const person = await parseShape('ex:P a sh:NodeShape ; sh:targetClass ex:Person ; sh:property [ sh:path ex:name ] .', 'P');
+            expect(() => solveInputShapeContainment({ sourceShape: input, targetShapes: [person] })).toThrow(EmptyQueryError);
+            expect(solveShapeShapeContainment).toBe(solveInputShapeContainment);
+        });
+    });
+
     describe('node, subjects-of and objects-of targets of resource shapes', () => {
+        it('should not let a constraint that a target implies bypass the declared one on the same path', async () => {
+            const shape = await parseShape(`ex:R a sh:NodeShape ; sh:targetSubjectsOf ex:age ; sh:closed true ;
+                sh:property [ sh:path ex:age ; sh:datatype rdf:langString ] .`, 'R');
+            // every subject of ex:age is a focus node, whose ex:age values are all language-tagged strings
+            expect(classify('?x ex:age 5 .', [shape])).toBe(ContainmentResult.REJECTED);
+            expect(classify('?x ex:age ?a .', [shape])).toBe(ContainmentResult.CONTAINED);
+        });
+
         it('should only contain a constant subject listed by a shape whose targets are node targets', async () => {
             const bob = await parseShape(`ex:R a sh:NodeShape ; sh:targetNode ex:Bob ; sh:property [ sh:path ex:name ] .`, 'R');
             const alice = await parseShape(`ex:R a sh:NodeShape ; sh:targetNode ex:Alice ; sh:property [ sh:path ex:name ] .`, 'R');
@@ -262,8 +314,8 @@ describe('SHACL targets', () => {
         });
 
         it('should allow the ignored properties of a closed shape', async () => {
-            const shape = await parseShape(`ex:R a sh:NodeShape ; sh:closed true ; sh:ignoredProperties ( ex:label ) ;
-                sh:property [ sh:path ex:name ] .`, 'R');
+            const shape = await parseShape(`ex:R a sh:NodeShape ; sh:targetSubjectsOf ex:name ; sh:closed true ;
+                sh:ignoredProperties ( ex:label ) ; sh:property [ sh:path ex:name ] .`, 'R');
             expect(classify('?x ex:label ?l ; ex:name ?n .', [shape])).toBe(ContainmentResult.CONTAINED);
         });
     });

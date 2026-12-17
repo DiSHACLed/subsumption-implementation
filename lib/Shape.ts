@@ -35,6 +35,7 @@ export interface IShape extends IShapeObj {
   oneOf: OneOf[];
   oneOfIndexed: OneOfIndexed[];
   targets: IShapeTargets;
+  externalFocus: boolean;
   ignoredProperties: string[];
   unsupported: UnsupportedConstruct[];
 }
@@ -156,6 +157,8 @@ export interface IShapeObj {
   oneOf?: OneOf[];
   // only present when the shape declares at least one target
   targets?: IShapeTargets;
+  // only present when true, see IShapeArgs.externalFocus
+  externalFocus?: boolean;
   // sh:ignoredProperties of a closed shape; only present when there is at least one
   ignoredProperties?: string[];
   // constructs of the shapes graph the shape could not represent; only present when there is one
@@ -173,6 +176,13 @@ export interface IShapeArgs {
   closed?: boolean;
   oneOf?: OneOf[];
   targets?: Partial<IShapeTargets>;
+  /**
+   * Whether the nodes the shape describes are selected outside the shape, as ShEx selects them through
+   * shape maps, rather than by its targets. Such a shape without targets describes any node of the data
+   * it is associated with. A SHACL shape without targets applies to no node on its own, so this is false
+   * for SHACL shapes, and by default.
+   */
+  externalFocus?: boolean;
   ignoredProperties?: string[];
   unsupported?: UnsupportedConstruct[];
 }
@@ -213,6 +223,7 @@ export class Shape implements IShape {
   public readonly oneOf: OneOf[];
   public readonly oneOfIndexed: OneOfIndexed[] = [];
   public readonly targets: IShapeTargets;
+  public readonly externalFocus: boolean;
   public readonly ignoredProperties: string[];
   public readonly unsupported: UnsupportedConstruct[];
 
@@ -220,7 +231,7 @@ export class Shape implements IShape {
    *
    * @param {IShapeArgs} args - The argument to build a shape
    */
-  public constructor({ name, positivePredicates, negativePredicates, closed, oneOf, targets, ignoredProperties, unsupported }: IShapeArgs) {
+  public constructor({ name, positivePredicates, negativePredicates, closed, oneOf, targets, externalFocus, ignoredProperties, unsupported }: IShapeArgs) {
     this.name = name;
     this.closed = closed ?? false;
     this.oneOf = oneOf ? oneOf : [];
@@ -230,6 +241,7 @@ export class Shape implements IShape {
       subjectsOf: [...targets?.subjectsOf ?? []],
       objectsOf: [...targets?.objectsOf ?? []],
     };
+    this.externalFocus = externalFocus ?? false;
     this.ignoredProperties = [...ignoredProperties ?? []];
     this.unsupported = [...new Set(unsupported)];
     const linkedShapeIri = new Set<string>();
@@ -343,6 +355,9 @@ export class Shape implements IShape {
     };
     if (declaresTargets(this.targets)) {
       obj.targets = this.targets;
+    }
+    if (this.externalFocus) {
+      obj.externalFocus = true;
     }
     if (this.ignoredProperties.length > 0) {
       obj.ignoredProperties = this.ignoredProperties;
@@ -520,6 +535,15 @@ export function declaresTargets(targets: IShapeTargets): boolean {
   return Object.values(targets).some(values => values.length > 0);
 }
 
+/**
+ * Whether a shape applies to nodes on its own: it declares targets, or the nodes it describes are
+ * selected outside it (IShapeArgs.externalFocus). A SHACL shape without targets does not: it only
+ * constrains the nodes that another shape leads to through sh:node.
+ */
+export function appliesOnItsOwn(shape: IShape): boolean {
+  return shape.externalFocus || declaresTargets(shape.targets);
+}
+
 const TARGETLESS_SHAPES = new WeakMap<IShape, IShape>();
 
 /**
@@ -537,6 +561,7 @@ export function withoutTargets(shape: IShape): IShape {
       negativePredicates: shape.negativePredicates.map(predicate => shape.get(predicate) ?? predicate),
       closed: shape.closed,
       oneOf: shape.oneOf,
+      externalFocus: shape.externalFocus,
       ignoredProperties: shape.ignoredProperties,
       unsupported: shape.unsupported,
     });

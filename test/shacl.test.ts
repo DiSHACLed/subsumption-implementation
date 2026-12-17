@@ -433,6 +433,37 @@ describe.each([
     expect(diagnostics.map(d => d.code)).toStrictEqual(['UNSUPPORTED_NOT']);
   });
 
+  // ── Constraint parameters outside the profile ────────────────────────────
+
+  it.each([
+    ['on a property shape', `<${shapeIri}> a sh:NodeShape ; sh:property [ sh:path foaf:prop1 ; sh:minLength 3 ] .`],
+    ['on a node shape', `<${shapeIri}> a sh:NodeShape ; sh:datatype xsd:string ; sh:property [ sh:path foaf:prop1 ] .`],
+    ['on a member of sh:or', `<${shapeIri}> a sh:NodeShape ; sh:property [ sh:path foaf:prop1 ] ;
+      sh:or ( [ sh:path foaf:prop2 ; sh:in ( 1 2 ) ] [ sh:path foaf:prop3 ] ) .`],
+    ['under a property shape', `<${shapeIri}> a sh:NodeShape ; sh:property [ sh:path foaf:prop1 ;
+      sh:or ( [ sh:datatype xsd:string ] [ sh:datatype xsd:integer ] ) ] .`],
+  ])(`${name}: should ignore and report a constraint parameter outside the profile (%s)`, async (_, ttl) => {
+    const diagnostics: ParserDiagnostic[] = [];
+    const shape = await shaclShapeFromQuads(populateFunction(n3Parser.parse(`
+      @prefix sh: <http://www.w3.org/ns/shacl#> .
+      @prefix foaf: <http://xmlns.com/foaf/0.1/> .
+      @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+      ${ttl}`)), shapeIri, { diagnostics });
+    expect((shape as IShape).unsupported).toStrictEqual(['CONSTRAINT']);
+    expect(diagnostics.map(d => d.code)).toStrictEqual(['UNSUPPORTED_CONSTRAINT']);
+  });
+
+  it(`${name}: should not report the parameters that take no part in validation`, async () => {
+    const diagnostics: ParserDiagnostic[] = [];
+    const shape = await shaclShapeFromQuads(populateFunction(n3Parser.parse(`
+      @prefix sh: <http://www.w3.org/ns/shacl#> .
+      @prefix foaf: <http://xmlns.com/foaf/0.1/> .
+      <${shapeIri}> a sh:NodeShape ; sh:targetClass foaf:Person ; sh:name "person" ;
+        sh:property [ sh:path foaf:prop1 ; sh:name "prop1" ; sh:order 1 ; sh:minCount 1 ] .`)), shapeIri, { diagnostics });
+    expect((shape as IShape).unsupported).toStrictEqual([]);
+    expect(diagnostics).toStrictEqual([]);
+  });
+
   // ── A path both declared and forbidden ───────────────────────────────────
 
   it(`${name}: should read a path that is both declared and forbidden as forbidden`, async () => {

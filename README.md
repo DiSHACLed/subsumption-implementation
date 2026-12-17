@@ -2,9 +2,12 @@
 [![CI](https://github.com/DiSHACLed/query-shape-matching-algorithm/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DiSHACLed/query-shape-matching-algorithm/actions/workflows/ci.yml)
 [![npm version](https://badge.fury.io/js/query-shape-matching.svg)](https://www.npmjs.com/package/query-shape-matching)
 
-Reference implementation for the query/shape matching algorithm described in the discovery specification.
+Reference implementation for the subsumption algorithms described in the [DiSHACLed subsumption specification](https://dishacled.github.io/subsumption-specification/).
 
-It is implemented as a Node.js library to calculate the containment (subsumption) between [SPARQL queries](https://www.w3.org/TR/sparql11-query/) and [RDF data shapes](https://www.w3.org/groups/wg/data-shapes/) (ShEx and SHACL) at the star pattern level.
+It is implemented as a Node.js library with two relations:
+
+- **query-shape subsumption** (`solveShapeQueryContainment`): to what degree the data described by [RDF data shapes](https://www.w3.org/groups/wg/data-shapes/) (SHACL, and ShEx) answers a [SPARQL query](https://www.w3.org/TR/sparql11-query/), or a shape translated into a query, at the star pattern level;
+- **shape-shape subsumption** (`solveShapeSubsumption`): to what degree the data described by SHACL shapes satisfies the constraints of other SHACL shapes, such as whether the output of one data service fits the input of another. See [Shape-shape subsumption](#shape-shape-subsumption).
 
 ## Features
 
@@ -14,7 +17,8 @@ It is implemented as a Node.js library to calculate the containment (subsumption
 - **Dependency Tracking**: Handles links between shapes, detecting when a star pattern depends on another to be fully bounded.
 - **Explicit Negation**: A predicate forbidden by SHACL `sh:not [ sh:path p ; sh:minCount 1 ]` or limited by `sh:maxCount 0` (or a ShEx negative triple constraint) never matches. Because such a shape states that the property must be absent, a query needing it is `REJECTED` even when the shape is open. A `sh:not` with any other parameter forbids nothing (`sh:not [ sh:path p ; sh:minCount 2 ]` allows one value), so it is ignored and reported as an `UNSUPPORTED_NOT` parser diagnostic.
 - **Negated Triple Patterns**: A `FILTER NOT EXISTS` or `MINUS` over a single triple pattern `?s p ?o` (with `?s` bound by a required triple pattern and `?o` fresh) states that `?s` must not carry `p`. A shape that requires `p` (`sh:minCount` of at least 1) contradicts it, so the star pattern is `REJECTED` even when the shape is open. A `sh:not` of an input shape is translated the same way.
-- **SHACL Targets**: `sh:targetNode`, `sh:targetClass` (including implicit class targets), `sh:targetSubjectsOf` and `sh:targetObjectsOf` say which nodes a shape describes. The targets of a source shape become patterns about its focus node; the targets of a candidate shape are matched, and limit which star patterns its closedness can reject. See [Targets](#targets).
+- **SHACL Targets**: `sh:targetNode`, `sh:targetClass` (including implicit class targets), `sh:targetSubjectsOf` and `sh:targetObjectsOf` say which nodes a shape describes. The targets of a source shape become patterns about its focus node; the targets of a candidate shape are matched, and limit which star patterns its closedness can reject. A SHACL shape without targets applies to no node on its own, so it only counts where another shape references it through `sh:node`. See [Targets](#targets).
+- **Constructs outside the profile**: a SHACL constraint parameter that the library does not evaluate, such as `sh:in`, `sh:hasValue` or `sh:minLength`, is ignored and reported as `CONSTRAINT` in `IShape.unsupported`, with an `UNSUPPORTED_CONSTRAINT` parser diagnostic.
 
 ## How it Works
 
@@ -61,6 +65,7 @@ const shape = `
   @prefix foaf: <http://xmlns.com/foaf/0.1/> .
   
   <http://example.org/PersonShape> a sh:NodeShape ;
+    sh:targetClass foaf:Person ;
     sh:property [ sh:path foaf:name ] ;
     sh:property [ sh:path foaf:mbox ] .
 `;
@@ -88,15 +93,18 @@ for (const [starPatternName, containment] of report.starPatternsContainment) {
 `report.result` is the aggregate result for the complete query. It is
 `CONTAINED` only when every star pattern is also `CONTAINED`; otherwise it reports the most restrictive result among the star patterns.
 
-### Shape-to-Shape Example
+### Input-shape Example
 
-You can compare a source shape against candidate target shapes directly using
-`solveShapeShapeContainment`. Internally, this uses a shape-to-query translation and then reuses the existing query-to-shape containment engine.
+The query-shape algorithm also takes a shape as input: `solveInputShapeContainment` translates a source
+shape into a query (`shapeToQuery`) and compares it with candidate target shapes. It only takes into
+account what the target shapes declare; to compare what shapes require, use
+[shape-shape subsumption](#shape-shape-subsumption). A SHACL source shape without targets applies to no
+node, so it throws an `EmptyQueryError`. `solveShapeShapeContainment` is a deprecated alias.
 
 ```ts
 import {
   shaclShapeFromQuads,
-  solveShapeShapeContainment,
+  solveInputShapeContainment,
 } from 'query-shape-detection';
 import * as N3 from 'n3';
 
@@ -106,6 +114,7 @@ const sourceShapeRaw = `
   @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
   ex:SourceShape a sh:NodeShape ;
+    sh:targetClass ex:Person ;
     sh:closed true ;
     sh:property [
       sh:path ex:age ;
@@ -121,6 +130,7 @@ const targetShapeRaw = `
   @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
   ex:TargetShape a sh:NodeShape ;
+    sh:targetClass ex:Person ;
     sh:closed true ;
     sh:property [
       sh:path ex:age ;
@@ -139,7 +149,7 @@ const targetShape = await shaclShapeFromQuads(
   'https://www.example.org/TargetShape',
 );
 
-const report = solveShapeShapeContainment({
+const report = solveInputShapeContainment({
   sourceShape,
   targetShapes: [targetShape],
 });
@@ -155,6 +165,50 @@ for (const [starPatternName, containment] of report.starPatternsContainment) {
   console.log(containment.bindings);  // Detailed predicate/dependency matches
 }
 ```
+
+### Shape-shape subsumption
+
+`solveShapeSubsumption` compares *required shapes*, whose constraints the data must satisfy, with
+*provided shapes*, which describe the data. With an input SHACL shape, a discovery client gives it as the
+required shape and the shapes of a candidate as the provided shapes, or, to find the data services that
+accept data the user provides (`hydra:returns`), the other way round.
+
+```ts
+import { hierarchyFromQuads, shaclShapeFromQuads, solveShapeSubsumption } from 'query-shape-detection';
+
+const report = solveShapeSubsumption({
+  requiredShapes: [addressIn],         // the input of a consumer
+  providedShapes: [addressOut],        // the output of a producer
+  requiredLinkedShapes: [],            // shapes that sh:node references of either side resolve to
+  providedLinkedShapes: [],
+  hierarchy: hierarchyFromQuads(quads), // rdfs:subClassOf and rdfs:subPropertyOf statements
+});
+console.log(report.result);                                       // ContainmentResult.ALIGNED
+console.log(report.requiredShapes.get('http://example.org/AddressIn'));
+// { result: ALIGNED, providedShape: 'http://example.org/AddressOut',
+//   constraints: [ { kind: 'property', predicate: '…/streetAddress', outcome: 'met' },
+//                  { kind: 'property', predicate: '…/postalCode', outcome: 'possible' } ] }
+```
+
+- Shapes without targets are ignored, but still resolve `sh:node` references. Without any required shape
+  with targets, it throws a `NoRequiredShapeError` (an `EmptyQueryError`). ShEx shapes have no targets, so
+  this relation does not apply to them.
+- A provided shape *corresponds* to a required shape when a target of each selects the same node, or
+  classes, subjects-of properties or objects-of properties that are one a subclass or subproperty of the
+  other, according to the hierarchy.
+- Each shape constraint of the required shape (property constraint, negative property constraint,
+  closedness, disjunction) is `met`, `possible`, `excluded`, or `unknown` for a provided shape. Minimum and
+  maximum counts, datatypes, `sh:class` up to subclasses, numeric bounds in the same direction, patterns with
+  the same flags, and `sh:node` references, compared recursively with cycles counted as contained, can
+  meet a constraint.
+- A pair is `CONTAINED` when every constraint is met, `REJECTED` when the provided shape forbids what the
+  required shape requires or the other way round, `ALIGNED` when some constraint is met or possible and none
+  excluded, `UNALINGED` when some are and another is excluded (as by a closed provided shape),
+  `WEAKLY_REJECTED` when nothing is decided, and `REJECTED` when only exclusions remain.
+- A required shape takes the most favourable result among the provided shapes that correspond to it, and
+  `WEAKLY_REJECTED` when none does; the result is the least favourable among the required shapes.
+- Constructs outside the supported profile count as a possible constraint in a required shape, so that it
+  is never `CONTAINED`, and are reported in `unsupported`; in a provided shape they are ignored.
 
 ## Containment Results
 
@@ -235,7 +289,15 @@ its `sh:ignoredProperties`. A shape whose only targets are node targets describe
 nodes and nothing else, so it cannot contain a star pattern about another constant
 subject.
 
-A shape without targets describes every star pattern, as before. A shape with targets
+A SHACL shape without targets applies to no node on its own: it only constrains the nodes that another
+shape leads to through `sh:node`. It is therefore no candidate: it binds no triple pattern, describes no
+star pattern, and is never marked visitable, but it still resolves the `sh:node` references of the
+candidates. A star pattern that only such shapes could describe is `WEAKLY_REJECTED`, and so is an input
+that asks for every triple when no candidate has targets. ShEx has no targets: a shape map, outside the
+schema, selects the nodes a ShEx shape describes, so the ShEx parser marks its shapes with
+`externalFocus`, and such a shape without targets describes any node of the data it is associated with.
+
+A shape with targets
 only constrains the nodes of its targets, so its closedness and negative constraints
 count only for a star pattern whose matching nodes are all in a target: its subject is a
 node target, it requires `rdf:type` with target classes only, it requires the predicate
@@ -245,6 +307,9 @@ supports nor softens a rejection, and its matches count as on an open shape. A c
 shape targeting persons therefore does not reject a query about places.
 
 ### Examples of Containment Results
+
+For brevity, the shapes of these examples omit their targets: read each as having targets that select the
+nodes of the query, such as node targets on its subjects, or as a ShEx shape associated with the data.
 
 #### 1. `CONTAINED`
 

@@ -84,7 +84,8 @@ export const RDF = createVocabulary(
 export const RDFS = createVocabulary(
   "http://www.w3.org/2000/01/rdf-schema#",
   "Class",
-  "subClassOf"
+  "subClassOf",
+  "subPropertyOf"
 );
 
 export const XSD = createVocabulary(
